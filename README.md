@@ -2,98 +2,67 @@
 ### Create. Flow. Grace.
 **One App for Everything.**
 
-GRACEFLOW is an AI-powered creative platform concept bringing AI writing, graphic design, video editing workflows, AI video generation, and cloud project saving into one organised creative workspace.
+GRACEFLOW is an AI-powered creative workspace being developed for Grace After Grace Ministries, with the ambition of serving creators everywhere.
 
-Built for **Grace After Grace Ministries**, with a vision to serve creators everywhere.
+## Milestone 1 — Working foundation
+- Next.js 14 App Router, TypeScript and Tailwind CSS
+- shadcn/ui component conventions
+- Supabase Auth, Postgres and Storage
+- Vercel hosting; mobile-first PWA foundation
+- Real login, signup and protected dashboard
+- Brand Kit: ministry name, logo storage reference, brand colours and master prompt
+- AI Writing: one real caption-generation workflow, saved to Postgres
+- Cloud Library: list saved projects and writing
+- Free quota: 10 successful generations per user per day
 
-> Create with purpose. Move with flow. Share with grace.
+**Definition of Done:** log in on a phone, create and save a Brand Kit, generate a caption, and retrieve it after refreshing.
 
----
-
-## 1. Vision
-
-Make powerful creative tools easier to access by bringing the creative process together in one place. GRACEFLOW aims to help individuals, ministry teams, small organisations, and independent creators move from an idea to a finished piece of content without constantly switching between disconnected tools.
-
-## 2. Core Creative Areas
-
-- **AI Writing** — brainstorm, draft, rewrite, proofread, summarise, and adapt content for different audiences and platforms.
-- **Graphic Design** — plan and create posters, flyers, social graphics, presentations, and other visual assets using templates and AI-assisted design workflows.
-- **Video Studio** — organise footage, plan edits, prepare scripts and shot lists, and guide users through video editing workflows.
-- **AI Video Generation** — turn text ideas and approved visual references into short video concepts or generated clips where an enabled provider supports it.
-- **Cloud Workspace** — organise projects, save drafts and supported assets, and make work accessible across devices when connected storage is configured.
-
-## 3. Who GRACEFLOW Is For
-
-- Grace After Grace Ministries and its communications teams.
-- Churches, ministries, community organisations, and non-profits.
-- Social media managers and content teams.
-- Entrepreneurs, small businesses, and independent creators.
-- Anyone who wants a simpler path from idea to publishable content.
-
-## 4. Product Principles
-
-1. **One organised workspace:** keep related creative work together.
-2. **Human direction:** AI assists; users remain in control of creative decisions.
-3. **Simple by design:** make common tasks approachable for beginners.
-4. **Respect and responsibility:** protect user content, respect copyright, and clearly identify generated or placeholder content.
-5. **Honest capabilities:** never present a mock-up or simulated process as a working AI engine or completed export.
-6. **Built to grow:** start with a focused MVP and add integrations in stages.
-
-## 5. Proposed Main Navigation
-
-- Home / Dashboard
-- AI Writer
-- Design Studio
-- Video Studio
-- AI Video
-- My Projects
-- Cloud Library
-- Templates
-- Settings & Help
-
-Navigation and feature availability may change as the product is tested.
-
-## 6. Suggested Development Roadmap
-
-### Phase 1 — Product foundation
-- Responsive mobile-first interface.
-- Project dashboard and project organisation.
-- User accounts and secure access.
-- Clear empty, loading, error, and success states.
-
-### Phase 2 — Core creation
-- AI writing workspace.
-- Design workspace with templates or an integration.
-- Video planning and editing workflow guides.
-- Save drafts and project metadata.
-
-### Phase 3 — Media and cloud
-- AI video provider integration.
-- Supported media uploads and cloud storage.
-- Asset previews, file organisation, and project history.
-- Usage limits and storage visibility.
-
-### Phase 4 — Testing and launch
-- Accessibility, performance, and security checks.
-- Test on Android phones, tablets, and desktop browsers.
-- Privacy policy, terms, content guidelines, and support process.
-- Limited beta with Grace After Grace Ministries and invited creators.
-
-## 7. Important Technical Note
-
-GRACEFLOW is a product plan, not a claim that every feature is already implemented. Real AI generation, video rendering, file storage, authentication, and publishing require suitable services, permissions, infrastructure, and testing. Integrations must be documented accurately.
-
-## 8. Repository Guide
-
-| File | What it contains |
+## Locked technology decisions
+| Layer | Decision |
 |---|---|
-| `README.md` | Project overview and roadmap |
-| `APP-PLAN.md` | Product requirements, screens, and implementation plan |
-| `MASTER-PROMPTS.md` | Reusable prompts for AI-assisted development and content creation |
-| `CAPCUT-FLOW.md` | Practical video editing workflow using CapCut |
-| `BRAND-GUIDE.md` | Brand positioning and visual identity guidance |
+| Framework | Next.js 14 App Router |
+| Language | TypeScript |
+| UI | Tailwind CSS + shadcn/ui |
+| Auth / database / storage | Supabase |
+| Hosting | Vercel |
+| AI boundary | `lib/ai.ts` |
+| Delivery | Mobile-first PWA |
 
-## 9. Guiding Statement
+GitHub stores code, prompts and documentation only. User media belongs in Supabase Storage, never GitHub.
 
-**GRACEFLOW — Create. Flow. Grace.**  
-A creative space where ideas become meaningful content.
+## Brand v1.0 — locked
+Navy `#0A1A3A` · Gold `#D4AF37` · White `#FFFFFF` · Light Grey `#F2F2F2`.
+
+## Repository guide
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — stack, application architecture and security.
+- [ROADMAP.md](./ROADMAP.md) — staged product roadmap.
+- [MVP-SCOPE.md](./MVP-SCOPE.md) — exact Milestone 1 scope and exclusions.
+- [MASTER-PROMPTS.md](./MASTER-PROMPTS.md) — reusable AI prompts.
+- [CAPCUT-FLOW.md](./CAPCUT-FLOW.md) — external CapCut hand-off workflow.
+- [BRAND-GUIDE.md](./BRAND-GUIDE.md) — approved Brand v1.0.
+- [supabase/schema.sql](./supabase/schema.sql) — initial database schema and RLS policies.
+
+## How to Run Locally
+### Requirements
+- Node.js 20 LTS and npm
+- A Supabase project
+- An AI provider with an OpenAI-compatible chat-completions endpoint
+
+### Setup
+1. Clone: `git clone https://github.com/Menyatso/graceflow.git`
+2. Enter folder: `cd graceflow`
+3. Install: `npm install`
+4. Copy `.env.example` to `.env.local` and fill in Supabase URL, anon key and server-side AI settings.
+5. Run `supabase/schema.sql` in Supabase SQL Editor.
+6. Start: `npm run dev`
+7. Visit http://localhost:3000.
+
+Never put service-role keys or AI secrets in `NEXT_PUBLIC_*` variables. Never commit `.env.local`.
+
+## Vercel deployment
+Import this GitHub repository into Vercel, set the environment variables in Project Settings → Environment Variables, deploy, then add the Vercel domain to Supabase Auth Site URL and redirect URLs.
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) and [MVP-SCOPE.md](./MVP-SCOPE.md) for implementation details.
+
+## Product honesty
+Only features connected to real services and tested end-to-end may be described as working. Milestone 1 excludes image generation, AI video generation, CapCut integration, payments and an admin panel.
