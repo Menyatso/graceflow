@@ -13,11 +13,16 @@ const writeRequestSchema = z.object({
 export async function POST(request: Request) {
   const supabase = createClient();
 
+  // 1. Authenticate first.
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) {
-    return NextResponse.json({ error: "You must be signed in to generate a caption." }, { status: 401 });
+    return NextResponse.json(
+      { error: "You must be signed in to generate a caption." },
+      { status: 401 }
+    );
   }
 
+  // 2. Validate the request before consuming quota or calling the AI provider.
   let payload: unknown;
   try {
     payload = await request.json();
@@ -33,6 +38,25 @@ export async function POST(request: Request) {
     );
   }
 
+  // 3. Consume quota exactly once, atomically, before any AI generation.
+  const { data: allowed, error: quotaError } = await supabase.rpc("try_consume_generation", {
+    p_user_id: user.id,
+    p_type: "caption",
+    p_limit: 10
+  });
+
+  if (quotaError) {
+    return NextResponse.json({ error: "Quota check failed" }, { status: 500 });
+  }
+
+  if (allowed === false) {
+    return NextResponse.json(
+      { error: "Daily limit reached. Free tier is 10 generations per day." },
+      { status: 429 }
+    );
+  }
+
+  // 4. Load the user's Brand Kit only after quota has been consumed.
   const { data: brandKit, error: brandKitError } = await supabase
     .from("brand_kits")
     .select("ministry_name, master_prompt")
@@ -43,6 +67,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not load your Brand Kit." }, { status: 500 });
   }
 
+  // V1 accepts that a failed AI request still consumes one generation.
   let caption: string;
   try {
     caption = await generateCaption({
@@ -55,28 +80,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 502 });
   }
 
-  // Consume quota through one atomic Postgres function. Concurrent requests
-  // for the same user/day/type serialize on the counter's unique key.
-  const { data: quotaConsumed, error: quotaError } = await supabase.rpc(
-    "try_consume_generation",
-    {
-      p_user_id: user.id,
-      p_type: "caption",
-      p_limit: 10
-    }
-  );
-
-  if (quotaError) {
-    return NextResponse.json({ error: "Could not reserve your daily generation allowance." }, { status: 500 });
-  }
-
-  if (quotaConsumed !== true) {
-    return NextResponse.json(
-      { error: "You have reached the free limit of 10 generations today. Please try again tomorrow." },
-      { status: 429 }
-    );
-  }
-
+  // 5. Save the generated caption as a project and document.
   const title = parsed.data.title ?? `AI Caption - ${new Date().toISOString().slice(0, 10)}`;
   const { data: project, error: projectError } = await supabase
     .from("projects")
@@ -90,10 +94,13 @@ export async function POST(request: Request) {
     .single();
 
   if (projectError || !project) {
-    return NextResponse.json({ error: "Caption was generated but could not be saved as a project." }, { status: 500 });
+    return NextResponse.json(
+      { error: "Caption was generated but could not be saved as a project." },
+      { status: 500 }
+    );
   }
 
-  const { data: document, error: documentError } = await supabase
+  const { error: documentError } = await supabase
     .from("documents")
     .insert({
       user_id: user.id,
@@ -101,29 +108,15 @@ export async function POST(request: Request) {
       title,
       content: caption,
       content_type: "caption"
-    })
-    .select("id, title, content, created_at")
-    .single();
+    });
 
-  if (documentError || !document) {
+  if (documentError) {
     await supabase.from("projects").delete().eq("id", project.id).eq("user_id", user.id);
     return NextResponse.json({ error: "Caption was generated but could not be saved." }, { status: 500 });
   }
 
-  const { data: quotaRow } = await supabase
-    .from("daily_generation_counts")
-    .select("count")
-    .eq("user_id", user.id)
-    .eq("day", new Date().toISOString().slice(0, 10))
-    .eq("generation_type", "caption")
-    .maybeSingle();
-
   return NextResponse.json(
-    {
-      project: { id: project.id, title },
-      document,
-      remainingToday: Math.max(0, 10 - (quotaRow?.count ?? 10))
-    },
+    { caption, projectId: project.id },
     { status: 201 }
   );
 }
