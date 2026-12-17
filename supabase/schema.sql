@@ -1,5 +1,5 @@
 -- GRACEFLOW Milestone 1 schema
--- Run in Supabase SQL Editor. All user-owned rows are protected by RLS.
+-- Run once in Supabase SQL Editor. Safe to re-run: policies and triggers are recreated.
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -52,22 +52,91 @@ alter table public.projects enable row level security;
 alter table public.documents enable row level security;
 alter table public.generation_usage enable row level security;
 
-create policy "profile owner access" on public.profiles for all using (auth.uid() = id) with check (auth.uid() = id);
-create policy "brand kit owner access" on public.brand_kits for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "project owner access" on public.projects for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "document owner access" on public.documents for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "usage owner read" on public.generation_usage for select using (auth.uid() = user_id);
+-- Recreate policies so this schema can safely be run more than once.
+drop policy if exists "profile owner access" on public.profiles;
+create policy "profile owner access" on public.profiles
+  for all using (auth.uid() = id) with check (auth.uid() = id);
+
+drop policy if exists "brand kit owner access" on public.brand_kits;
+create policy "brand kit owner access" on public.brand_kits
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "project owner access" on public.projects;
+create policy "project owner access" on public.projects
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "document owner access" on public.documents;
+create policy "document owner access" on public.documents
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "usage owner read" on public.generation_usage;
+create policy "usage owner read" on public.generation_usage
+  for select using (auth.uid() = user_id);
+
+drop policy if exists "usage owner insert" on public.generation_usage;
+create policy "usage owner insert" on public.generation_usage
+  for insert with check (auth.uid() = user_id);
+
+-- Keep updated_at current for mutable records.
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists brand_kits_set_updated_at on public.brand_kits;
+create trigger brand_kits_set_updated_at
+  before update on public.brand_kits
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists projects_set_updated_at on public.projects;
+create trigger projects_set_updated_at
+  before update on public.projects
+  for each row execute function public.set_updated_at();
+
+-- Create a profile automatically whenever a new Supabase Auth user is created.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, display_name)
+  values (new.id, coalesce(new.raw_user_meta_data ->> 'display_name', ''))
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
 
 -- Private user media bucket. Storage object paths must begin with the authenticated user's UUID.
-insert into storage.buckets (id, name, public) values ('user-media', 'user-media', false)
+insert into storage.buckets (id, name, public)
+values ('user-media', 'user-media', false)
 on conflict (id) do nothing;
 
+drop policy if exists "users read own media" on storage.objects;
 create policy "users read own media" on storage.objects for select
-using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "users upload own media" on storage.objects;
 create policy "users upload own media" on storage.objects for insert
-with check (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+  with check (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "users update own media" on storage.objects;
 create policy "users update own media" on storage.objects for update
-using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text)
-with check (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "users delete own media" on storage.objects;
 create policy "users delete own media" on storage.objects for delete
-using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
