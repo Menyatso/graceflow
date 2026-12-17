@@ -74,8 +74,6 @@ create policy "usage owner read" on public.generation_usage
   for select using (auth.uid() = user_id);
 
 drop policy if exists "usage owner insert" on public.generation_usage;
-create policy "usage owner insert" on public.generation_usage
-  for insert with check (auth.uid() = user_id);
 
 -- Keep updated_at current for mutable records.
 create or replace function public.set_updated_at()
@@ -142,24 +140,33 @@ create policy "users delete own media" on storage.objects for delete
   using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
 
 
--- Atomic daily quota counter. The composite primary key gives each user,
--- database day and generation type exactly one counter row.
+-- Daily quota counter. Users may read their own counter but cannot write it.
 create table if not exists public.daily_generation_counts (
   user_id uuid not null references auth.users(id) on delete cascade,
   day date not null,
   generation_type text not null default 'caption',
-  count int not null default 0 check (count >= 0),
+  count int not null default 0 check (count >= 0 and count <= 10),
   primary key (user_id, day, generation_type)
 );
 
+-- Ensure an existing installation receives the tightened count constraint too.
+alter table public.daily_generation_counts
+  drop constraint if exists daily_generation_counts_count_check;
+alter table public.daily_generation_counts
+  add constraint daily_generation_counts_count_check
+  check (count >= 0 and count <= 10);
+
 alter table public.daily_generation_counts enable row level security;
 
+-- Remove the previous permissive policy and recreate the read-only owner policy.
 drop policy if exists "daily count owner access" on public.daily_generation_counts;
-create policy "daily count owner access" on public.daily_generation_counts
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "daily count owner select only" on public.daily_generation_counts;
+create policy "daily count owner select only" on public.daily_generation_counts
+  for select using (auth.uid() = user_id);
 
--- Increment is performed in one UPSERT statement. PostgreSQL serializes
--- conflicting updates to the same primary-key row, preventing quota races.
+revoke insert, update, delete on public.daily_generation_counts from authenticated;
+revoke insert, update, delete on public.daily_generation_counts from anon;
+
 create or replace function public.try_consume_generation(
   p_user_id uuid,
   p_type text,
@@ -171,31 +178,41 @@ security definer
 set search_path = public
 as $$
 declare
-  v_new_count int;
+  v_count int;
 begin
-  -- A caller may only consume quota for their own authenticated account.
   if auth.uid() is null or auth.uid() <> p_user_id then
-    raise exception 'Not authorized to consume quota for this user';
+    raise exception 'Unauthorized quota check';
   end if;
 
-  if p_limit is null or p_limit < 1 or p_type is null or length(trim(p_type)) = 0 then
-    raise exception 'Invalid quota parameters';
+  if p_limit is null or p_limit < 1 or p_limit > 10 then
+    raise exception 'Invalid limit';
+  end if;
+
+  if p_type is null or p_type <> 'caption' then
+    raise exception 'Invalid generation type';
   end if;
 
   insert into public.daily_generation_counts (user_id, day, generation_type, count)
-  values (p_user_id, current_date, p_type, 1)
-  on conflict (user_id, day, generation_type)
-  do update
-    set count = public.daily_generation_counts.count + 1
-    where public.daily_generation_counts.count < p_limit
-  returning count into v_new_count;
+  values (p_user_id, current_date, p_type, 0)
+  on conflict (user_id, day, generation_type) do nothing;
 
-  -- No row returned means the existing counter was already at the limit.
-  if v_new_count is null then
+  select count into v_count
+  from public.daily_generation_counts
+  where user_id = p_user_id
+    and day = current_date
+    and generation_type = p_type
+  for update;
+
+  if v_count >= p_limit then
     return false;
   end if;
 
-  -- Keep the existing audit log in step with the atomic counter.
+  update public.daily_generation_counts
+  set count = count + 1
+  where user_id = p_user_id
+    and day = current_date
+    and generation_type = p_type;
+
   insert into public.generation_usage (user_id, generation_type)
   values (p_user_id, p_type);
 
