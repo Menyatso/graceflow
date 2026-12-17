@@ -9,11 +9,13 @@ const config: Config = {
           navy: "#0A1A3A",
           gold: "#D4AF37",
           white: "#FFFFFF",
-          grey: "#F2F2F2"
+          grey: "#F2F2F2",
+          lightGrey: "#F2F2F2"
         }
       }
     }
   },
   plugins: []
 };
+
 export default config;
