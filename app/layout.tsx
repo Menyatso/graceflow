@@ -4,7 +4,8 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "GRACEFLOW — Create. Flow. Grace.",
   description: "Your creative workspace. One App for Everything.",
-  applicationName: "GRACEFLOW"
+  applicationName: "GRACEFLOW",
+  manifest: "/manifest.json"
 };
 
 export const viewport: Viewport = {
