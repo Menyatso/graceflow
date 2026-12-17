@@ -140,3 +140,68 @@ create policy "users update own media" on storage.objects for update
 drop policy if exists "users delete own media" on storage.objects;
 create policy "users delete own media" on storage.objects for delete
   using (bucket_id = 'user-media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+
+-- Atomic daily quota counter. The composite primary key gives each user,
+-- database day and generation type exactly one counter row.
+create table if not exists public.daily_generation_counts (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  day date not null,
+  generation_type text not null default 'caption',
+  count int not null default 0 check (count >= 0),
+  primary key (user_id, day, generation_type)
+);
+
+alter table public.daily_generation_counts enable row level security;
+
+drop policy if exists "daily count owner access" on public.daily_generation_counts;
+create policy "daily count owner access" on public.daily_generation_counts
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Increment is performed in one UPSERT statement. PostgreSQL serializes
+-- conflicting updates to the same primary-key row, preventing quota races.
+create or replace function public.try_consume_generation(
+  p_user_id uuid,
+  p_type text,
+  p_limit int
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_new_count int;
+begin
+  -- A caller may only consume quota for their own authenticated account.
+  if auth.uid() is null or auth.uid() <> p_user_id then
+    raise exception 'Not authorized to consume quota for this user';
+  end if;
+
+  if p_limit is null or p_limit < 1 or p_type is null or length(trim(p_type)) = 0 then
+    raise exception 'Invalid quota parameters';
+  end if;
+
+  insert into public.daily_generation_counts (user_id, day, generation_type, count)
+  values (p_user_id, current_date, p_type, 1)
+  on conflict (user_id, day, generation_type)
+  do update
+    set count = public.daily_generation_counts.count + 1
+    where public.daily_generation_counts.count < p_limit
+  returning count into v_new_count;
+
+  -- No row returned means the existing counter was already at the limit.
+  if v_new_count is null then
+    return false;
+  end if;
+
+  -- Keep the existing audit log in step with the atomic counter.
+  insert into public.generation_usage (user_id, generation_type)
+  values (p_user_id, p_type);
+
+  return true;
+end;
+$$;
+
+revoke all on function public.try_consume_generation(uuid, text, int) from public;
+grant execute on function public.try_consume_generation(uuid, text, int) to authenticated;
